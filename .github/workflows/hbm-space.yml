@@ -1,0 +1,72 @@
+name: HBM Space candidates
+on:
+  push:
+    branches: [hbm-space-optimized]
+    paths:
+      - 'hbm/**'
+      - 'PROJECT_STATE.txt'
+      - 'CHANGELOG.txt'
+      - '.github/workflows/hbm-space.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hbm-space-candidate
+  cancel-in-progress: true
+jobs:
+  mod:
+    if: github.ref == 'refs/heads/hbm-space-optimized'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Fetch exact upstream
+        run: |
+          git clone --depth 1 --branch "$(cat hbm/upstream.txt)" https://github.com/JameH2/Hbm-s-Nuclear-Tech-GIT.git upstream
+          git -C upstream rev-parse HEAD
+      - name: Patch and build
+        run: |
+          python3 hbm/patch.py upstream
+          cd upstream
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+      - name: Package candidate and corresponding source
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          candidates=[p for p in Path("upstream/build/libs").glob("*.jar") if p.name.startswith("HBM-NTM") and not any(x in p.name for x in ("-src","-dev","-sources","-javadoc"))]
+          assert len(candidates)==1,candidates
+          shutil.copyfile(candidates[0],"out/HBM-NTM-Space-Optimized.jar")
+          PY
+          (cd upstream && git diff --check && git add -A && git -c user.name=HBM-CI -c user.email=ci@example.invalid commit -m 'Apply candidate patches' && git archive --format=zip HEAD) > out/HBM-Optimized-Source.zip
+          cp PROJECT_STATE.txt CHANGELOG.txt out/
+          (cd out && sha256sum * > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hbm-mod-candidate
+          path: out/
+  updater:
+    if: github.ref == 'refs/heads/hbm-space-optimized'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Python and build EXE
+        shell: pwsh
+        run: |
+          python -m py_compile hbm/updater.py hbm/patch.py
+          python -m pip install pyinstaller==6.11.1 pillow==11.0.0
+          python hbm/icon.py
+          python -m PyInstaller --clean --noconfirm --onefile --windowed --name HBM-Space-Updater --icon hbm/hbm.ico --add-data "CHANGELOG.txt;." hbm/updater.py
+          Compress-Archive -Path hbm/updater.py,hbm/icon.py,CHANGELOG.txt,PROJECT_STATE.txt -DestinationPath dist/Updater-Source.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hbm-updater-candidate
+          path: dist/
