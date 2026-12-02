@@ -22,3 +22,11 @@ Updater: ищет опубликованный непререлизный тег
 Отключено в патче: периодический разряд SC-батарей, его лучи, разрушение, урон, эффекты и звук.
 Тестирование: кодовая проверка якорей; сборка и игровые замеры пока не подтверждены.
 Для нового чата: приложи этот TXT, попроси продолжить с ветки hbm-space-optimized. Читай актуальный CHANGELOG.txt, CI и upstream, не сбрасывай историю и не трогай main.
+
+[ПРОВЕРКА СБОРКИ 2026-12-02]
+GitHub Actions: https://github.com/Denis18UKS/test2/actions/runs/46893781007 — обе jobs успешно завершены; commit f35c90e858b05d986bfe70c7f05eca11ec24c652.
+Мод: https://github.com/Denis18UKS/test2/actions/runs/46893781007/artifacts/15611276289
+Updater: https://github.com/Denis18UKS/test2/actions/runs/46893781007/artifacts/15611675435
+SHA256 JAR: 2b648227423dddc3097fca7b9b6b1c3daf4c07ea5ac8ade8f871a11a5f708da6
+SHA256 EXE: 7f3d02f52c0df95ecb55e30c7cc4f13be818d493ec097a47b0284c23db186795
+ZIP/JAR проверены на целостность; в байткоде discharge, explodeDischarge и обработчик BEAM_DISCHARGE_HIT пустые, fluctuate сохранен, executing volatile. PE Windows x64 подтвержден, GUI не запускался. X5853 исходники содержат mod_build_number=5852, поэтому mcmod.info показывает X5852; это не подтверждает более старый checkout. Исправить маркировку отдельно после проверки версии. Игровые тесты не проведены, релиз для автоустановки не опубликован. Следующий шаг: игровые smoke-тесты и профилирование; проверить новые версии и создать manifest при публикации. До этого updater не устанавливает непроверенный JAR.
