@@ -58,6 +58,8 @@ for neo in [False,True]:
  src=root+'/src/main/java/flerken/'
  res=root+'/src/main/resources/'
  f=S['common'].replace('DEFINE_DATA','protected void defineSynchedData(SynchedEntityData.Builder b){super.defineSynchedData(b);b.define(ACTION,0);}' if neo else 'protected void defineSynchedData(){super.defineSynchedData();entityData.define(ACTION,0);}')
+ if neo:
+  f=f.replace('software.bernie.geckolib.core.animatable.instance','software.bernie.geckolib.animatable.instance').replace('software.bernie.geckolib.core.animation','software.bernie.geckolib.animation')
  put(src+'Flerken.java',f)
  factory='ResourceLocation.fromNamespaceAndPath' if neo else 'new ResourceLocation'
  put(src+'Pocket.java',S['pocket'].replace('ID_EXPR',factory+'("flerken","pocket")'))
