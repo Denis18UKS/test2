@@ -1,0 +1,51 @@
+name: Flerken dual-loader alpha
+on:
+  push:
+    branches: [flerken-pocket-universe]
+    paths:
+      - 'flerken-project/**'
+      - '.github/workflows/flerken-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - loader: fabric
+            java: '17'
+          - loader: neoforge
+            java: '21'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Generate project
+        working-directory: flerken-project
+        run: python3 generate.py
+      - name: Build
+        working-directory: flerken-project/${{ matrix.loader }}
+        run: gradle build --stacktrace --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flerken-${{ matrix.loader }}-jar
+          path: flerken-project/${{ matrix.loader }}/build/libs/*.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flerken-${{ matrix.loader }}-sources
+          path: |
+            flerken-project/${{ matrix.loader }}/src
+            flerken-project/${{ matrix.loader }}/*.gradle
+            flerken-project/${{ matrix.loader }}/gradle.properties
+            flerken-project/models
+            flerken-project/README.md
+            flerken-project/CHANGELOG.txt
