@@ -1,0 +1,25 @@
+name: APK Bridge iOS
+on:
+  push:
+    branches: [apkbridge-ios-01]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: APKBridge
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: xcodebuild -project APKBridge.xcodeproj -scheme APKBridge -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/APKBridge.app Payload/
+          zip -qr APKBridge-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APKBridge-unsigned
+          path: APKBridge/APKBridge-unsigned.ipa
