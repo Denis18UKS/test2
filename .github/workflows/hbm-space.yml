@@ -64,9 +64,56 @@ jobs:
           python -m py_compile hbm/updater.py hbm/patch.py
           python -m pip install pyinstaller==6.11.1 pillow==11.0.0
           python hbm/icon.py
-          python -m PyInstaller --clean --noconfirm --onefile --windowed --name HBM-Space-Updater --icon hbm/hbm.ico --add-data "CHANGELOG.txt;." hbm/updater.py
+          python -m PyInstaller --clean --noconfirm --onefile --windowed --name HBM-Space-Updater --icon hbm/hbm.ico --add-data "CHANGELOG.txt;." --add-data "PROJECT_STATE.txt;." hbm/updater.py
           Compress-Archive -Path hbm/updater.py,hbm/icon.py,CHANGELOG.txt,PROJECT_STATE.txt -DestinationPath dist/Updater-Source.zip
       - uses: actions/upload-artifact@v4
         with:
           name: hbm-updater-candidate
           path: dist/
+
+  publish-preview:
+    if: github.ref == 'refs/heads/hbm-space-optimized'
+    needs: [mod, updater]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hbm-mod-candidate
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: hbm-updater-candidate
+          path: release
+      - name: Validate files and prepare manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          p=Path("release")
+          names=["HBM-NTM-Space-Optimized.jar","HBM-Space-Updater.exe","HBM-Optimized-Source.zip","Updater-Source.zip","PROJECT_STATE.txt","CHANGELOG.txt"]
+          for name in names:
+              assert (p/name).is_file() and (p/name).stat().st_size>0,name
+              if name.endswith((".jar",".zip")):
+                  with zipfile.ZipFile(p/name) as z: assert z.testzip() is None,name
+          assert (p/names[1]).open("rb").read(2)==b"MZ"
+          upstream=Path("hbm/upstream.txt").read_text().strip()
+          files={n:hashlib.sha256((p/n).read_bytes()).hexdigest() for n in names}
+          m={"schema":1,"upstream":upstream,"version":upstream+"-preview."+str(__import__("os").environ["GITHUB_RUN_NUMBER"]),"files":files,"game_tested":False,"build_commit":__import__("os").environ["GITHUB_SHA"]}
+          (p/"manifest.json").write_text(json.dumps(m,indent=2),encoding="utf-8")
+          files["manifest.json"]=hashlib.sha256((p/"manifest.json").read_bytes()).hexdigest()
+          (p/"SHA256SUMS.txt").write_text("".join(h+"  "+n+"\n" for n,h in files.items()),encoding="utf-8")
+          PY
+      - name: Publish complete preview only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="hbm-opt-$(cat hbm/upstream.txt)-preview-${GITHUB_SHA:0:12}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; no replacement"; exit 0
+          fi
+          gh release create "$tag" release/* --target "$GITHUB_SHA" --draft --prerelease --title "HBM Space Optimized $(cat hbm/upstream.txt) | Preview" --notes "CI build and archive checks passed. Not tested in Minecraft. Install only after backing up worlds. See CHANGELOG.txt and PROJECT_STATE.txt."
+          gh release edit "$tag" --draft=false --prerelease
