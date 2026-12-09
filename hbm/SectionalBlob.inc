@@ -1,7 +1,8 @@
 
 	// World and block access are performed exclusively on the server tick.
 	// Retain the completed geometry even when the pump runs out of gas.
-	private SectionMask volume = new SectionMask();
+	private volatile SectionMask volume = new SectionMask();
+	private SectionMask observedOpen = new SectionMask();
 	private SectionMask observed = new SectionMask();
 	private SectionMask nextVolume, nextObserved;
 	private final ArrayDeque<Iterator<ThreeInts>> effects = new ArrayDeque<>();
@@ -12,7 +13,8 @@
 	private int[] queue;
 	private int head, tail, queuedCells;
 	private ThreeInts scanRoot, leakPos;
-	private boolean dirty, ready, disposed;
+	private boolean dirty, disposed;
+	private volatile boolean ready;
 	boolean scheduled;
 	private boolean executing;
 	public boolean runDepress;
@@ -42,6 +44,29 @@
 		if(depress && ready) { runDepress=true; depressDir=dir; leakPos=pos; }
 		request();
 	}
+	public void geometryChanged(ThreeInts pos,boolean sealed,boolean depress,ForgeDirection dir) {
+		if(disposed || pos.equals(getRootPosition())) return;
+		boolean currentScan=relevant(nextObserved,pos);
+		if(!currentScan && !relevant(observed,pos))return;
+		boolean wasOpen=relevant(currentScan?nextVolume:observedOpen,pos);
+		if(wasOpen==!sealed) return;
+		invalidateAt(pos,depress,dir);
+	}
+	public void refreshSensitive(ThreeInts pos) {
+		if(!contains(pos) && !relevant(nextVolume,pos))return;
+		World w=handler.getWorld();
+		if(!loaded(w,pos.x,pos.z))return;
+		Block b=w.getBlock(pos.x,pos.y,pos.z);
+		if(isSensitive(b)) {
+			if(contains(pos)) sensitive.add(pos);
+			if(relevant(nextVolume,pos)) nextSensitive.add(pos);
+		}
+		if(b instanceof IGrowable) {
+			int meta=w.getBlockMetadata(pos.x,pos.y,pos.z);
+			if(contains(pos)) plants.put(pos,meta);
+			if(relevant(nextVolume,pos)) nextPlants.put(pos,meta);
+		}
+	}
 	public void chunkChanged(int cx,int cz) {
 		if(observed.touchesChunk(cx,cz) || (nextObserved!=null && nextObserved.touchesChunk(cx,cz))) request();
 	}
@@ -49,6 +74,7 @@
 		disposed=true; ready=false; dirty=false; executing=false;
 		queue=null; nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;
 		effects.clear();
+		volume=new SectionMask(); observed=new SectionMask(); observedOpen=new SectionMask(); sensitive.clear(); plants.clear();
 	}
 	public void addBlock(int x,int y,int z) { addBlock(new ThreeInts(x,y,z)); }
 	public void addBlock(ThreeInts pos) {
@@ -113,7 +139,7 @@
 		push(scanRoot.x,scanRoot.y,scanRoot.z);
 	}
 	private void finish(boolean sealed,boolean realLeak,String reason) {
-		observed=nextObserved;
+		observed=nextObserved; observedOpen=nextVolume;
 		if(sealed || realLeak) {
 			if(!sensitive.isEmpty()) effects.add(sensitive.iterator());
 			volume=sealed?nextVolume:new SectionMask();
@@ -127,11 +153,14 @@
 		else if(!realLeak) MainRegistry.logger.warn("Atmosphere at "+getRootPosition()+": "+reason);
 		runDepress=false; leakPos=null;
 	}
+	private boolean isSensitive(Block b) {
+		return b instanceof IGrowable || b instanceof net.minecraftforge.common.IPlantable
+			|| b instanceof net.minecraft.block.BlockTorch || b instanceof net.minecraft.block.BlockFire
+			|| b==net.minecraft.init.Blocks.water || b==net.minecraft.init.Blocks.flowing_water;
+	}
 	private void track(World world,int x,int y,int z) {
 		Block b=world.getBlock(x,y,z);
-		if(b instanceof IGrowable || b instanceof net.minecraftforge.common.IPlantable
-			|| b instanceof net.minecraft.block.BlockTorch || b instanceof net.minecraft.block.BlockFire
-			|| b==net.minecraft.init.Blocks.water || b==net.minecraft.init.Blocks.flowing_water) {
+		if(isSensitive(b)) {
 			ThreeInts pos=new ThreeInts(x,y,z); nextSensitive.add(pos);
 			if(b instanceof IGrowable) {
 				Integer old=plants.get(pos);

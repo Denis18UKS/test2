@@ -32,7 +32,7 @@ final class SectionMask implements Iterable<int[]> {
     }
     boolean contains(int x,int y,int z) {
         if(y<0 || y>=256) return false;
-        BitSet bits=section(key(x,y,z),false);
+        BitSet bits=sections.get(key(x,y,z));
         return bits!=null && bits.get(index(x,y,z));
     }
     boolean touchesChunk(int cx,int cz) {

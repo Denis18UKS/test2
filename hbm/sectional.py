@@ -40,8 +40,7 @@ s=replace(s,"private final int MAX_BLOB_RADIUS = 256;",'''private final int MAX_
 		ArrayDeque<AtmosphereBlob> q=scanQueues.get(world.provider.dimensionId);
 		if(q==null) return;
 		long deadline=System.nanoTime()+2_000_000L;
-		int turns=Math.min(q.size(),8);
-		for(int i=0;i<turns && System.nanoTime()<deadline;i++) {
+		for(int i=0;i<8 && !q.isEmpty() && System.nanoTime()<deadline;i++) {
 			AtmosphereBlob blob=q.pollFirst();
 			if(blob==null)break;
 			blob.scheduled=false;
@@ -62,16 +61,20 @@ s=replace(s,"blobs.remove(handler);","if(blobs!=null){AtmosphereBlob blob=blobs.
 s=method(s,"public void onSealableChange(World world, ThreeInts pos, IBlockSealable sealable, List<AtmosphereBlob> nearbyBlobs)",'''
 		if(world.isRemote)return;
 		boolean opens=!sealable.isSealed(world,pos.x,pos.y,pos.z);
-		for(AtmosphereBlob blob:nearbyBlobs)blob.invalidateAt(pos,opens,ForgeDirection.UP);
+		for(AtmosphereBlob blob:nearbyBlobs)blob.geometryChanged(pos,!opens,opens,ForgeDirection.UP);
 	''')
 s=method(s,"private void onBlockPlaced(World world, ThreeInts pos)",'''
-		for(AtmosphereBlob blob:getBlobsWithinRadius(world,pos,MAX_BLOB_RADIUS+1))blob.invalidateAt(pos,false,ForgeDirection.UP);
+		boolean sealed=AtmosphereBlob.isBlockSealed(world,pos);
+		for(AtmosphereBlob blob:getBlobsWithinRadius(world,pos,MAX_BLOB_RADIUS+1)) {
+			blob.geometryChanged(pos,sealed,!sealed,ForgeDirection.UP);
+			if(!sealed)blob.refreshSensitive(pos);
+		}
 	''')
 s=method(s,"private void onBlockRemoved(World world, ThreeInts pos)",'''
 		for(AtmosphereBlob blob:getBlobsWithinRadius(world,pos,MAX_BLOB_RADIUS+1)) {
 			ForgeDirection dir=ForgeDirection.UP;
 			for(ForgeDirection d:ForgeDirection.VALID_DIRECTIONS)if(blob.contains(pos.getPositionAtOffset(d))){dir=d;break;}
-			blob.invalidateAt(pos,true,dir);
+			blob.geometryChanged(pos,false,true,dir);
 		}
 	''')
 s=replace(s,"worldBlobs.put(event.world.provider.dimensionId, new HashMap<>());","worldBlobs.put(event.world.provider.dimensionId, new HashMap<>());\n\t\tscanQueues.put(event.world.provider.dimensionId,new ArrayDeque<>());")
@@ -83,7 +86,7 @@ s=replace(s,"return getBlobsWithinRadius(world, pos, MAX_BLOB_RADIUS);","return 
 start=s.index("\t\t\tfor(ThreeInts pos : pair.value)")
 end=s.index("\n\t\t}\n\n\t\texplosions.clear();",start)
 s=s[:start]+'''			for(ThreeInts pos:pair.value)for(AtmosphereBlob blob:nearbyBlobs)
-				blob.invalidateAt(pos,true,ForgeDirection.UP);'''+s[end:]
+				blob.geometryChanged(pos,false,true,ForgeDirection.UP);'''+s[end:]
 write(p,s)
 p=base/"handler/atmosphere/ChunkAtmosphereManager.java"
 s=p.read_text(encoding="utf-8")
