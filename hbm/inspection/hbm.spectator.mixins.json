@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.7.11",
+  "package": "com.hbm.inspection.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [
+    "MixinEntity",
+    "MixinLiving",
+    "MixinPlayer",
+    "MixinPlayerMP"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

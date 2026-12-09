@@ -15,17 +15,23 @@
 	private ThreeInts scanRoot, leakPos;
 	private int diagnosticUsers;
 	private SectionMask[] parents;
-	private ThreeInts traceEnd;
+	private ThreeInts traceEnd, unknownBoundary, unknownParent;
+	private boolean unknownChunk, confirmedLeak;
+	public boolean hasConfirmedLeak(){return confirmedLeak&&!isCalculating();}
+	private int examined;
 	private com.hbm.inspection.LeakMarker[] markers=new com.hbm.inspection.LeakMarker[0];
 	private String diagnosticStatus="Нет результата";
 	public boolean isDisposed(){return disposed;}
 	public void setLeakDiagnostics(boolean enabled){
-		if(enabled){if(diagnosticUsers++==0&&!ready&&markers.length==0)request();}
+		if(enabled){if(diagnosticUsers++==0&&!ready&&!isCalculating())request();else if(diagnosticUsers==1&&isCalculating()&&parents==null)request();}
 		else diagnosticUsers=Math.max(0,diagnosticUsers-1);
 	}
-	public com.hbm.inspection.LeakMarker[] getLeakMarkers(){return markers;}
+	public com.hbm.inspection.LeakMarker[] getLeakMarkers(){
+		if(!ready && markers.length==0){ThreeInts p=unknownBoundary!=null?unknownBoundary:traceEnd!=null?traceEnd:getRootPosition();return new com.hbm.inspection.LeakMarker[]{new com.hbm.inspection.LeakMarker(p.x,p.y,p.z,1,0)};}
+		return markers;
+	}
 	public String getLeakDiagnosticStatus(){
-		return disposed?"Клапан отключён":isCalculating()?"Расчёт герметичности...":ready?"Герметично":diagnosticStatus;
+		return disposed?"Клапан отключён":isCalculating()?"Расчёт: "+examined+" блоков":ready?"Герметично: "+volume.size()+" блоков":diagnosticStatus;
 	}
 	private void parent(int x,int y,int z,int dir){
 		if(parents!=null)for(int i=0;i<3;i++)if((dir&(1<<i))!=0)parents[i].add(x,y,z);
@@ -43,6 +49,7 @@
 			return;
 		}
 		if(diagnosticUsers==0||parents==null||traceEnd==null)return;
+		if(!realLeak && unknownBoundary!=null){markers=new com.hbm.inspection.LeakMarker[]{new com.hbm.inspection.LeakMarker(unknownBoundary.x,unknownBoundary.y,unknownBoundary.z,1,0)};return;}
 		// Backtrack a bounded portion of the already computed path, without new world reads.
 		// Narrow cross sections are candidates, not proven unique holes.
 		int x=traceEnd.x,y=traceEnd.y,z=traceEnd.z;
@@ -56,10 +63,10 @@
 			for(ForgeDirection f:ForgeDirection.VALID_DIRECTIONS){
 				if(f==dir||f==dir.getOpposite())continue;
 				int a=x+f.offsetX,c=y+f.offsetY,k=z+f.offsetZ;
-				if(nextObserved.contains(a,c,k)&&!nextVolume.contains(a,c,k))score++;
+				if(nextObserved.contains(a,c,k)&&!nextVolume.contains(a,c,k)&&loaded(handler.getWorld(),a,k))score++;
 			}
 			int dx=x-scanRoot.x,dy=y-scanRoot.y,dz=z-scanRoot.z;
-			if(score>=2&&dx*dx+dy*dy+dz*dz>4&&score>=bestScore){
+			if(score>=2&&dx*dx+dy*dy+dz*dz>1&&score>=bestScore){
 				if(score>bestScore){best.clear();bestScore=score;}
 				if(best.size()==6)best.remove(0);
 				best.add(new com.hbm.inspection.LeakMarker(x,y,z,d,1));
@@ -97,7 +104,7 @@
 	}
 	private void request() {
 		if(disposed) return;
-		dirty=true; ready=false;
+		dirty=true; ready=false;confirmedLeak=false;
 		markers=new com.hbm.inspection.LeakMarker[0];
 		ChunkAtmosphereManager.proxy.queueBlob(this);
 	}
@@ -108,7 +115,8 @@
 		request();
 	}
 	public void geometryChanged(ThreeInts pos,boolean sealed,boolean depress,ForgeDirection dir) {
-		if(disposed || pos.equals(getRootPosition())) return;
+		if(disposed)return;
+		if(pos.equals(getRootPosition())){request();return;}
 		boolean currentScan=relevant(nextObserved,pos);
 		if(!currentScan && !relevant(observed,pos))return;
 		boolean wasOpen=relevant(currentScan?nextVolume:observedOpen,pos);
@@ -192,7 +200,7 @@
 		dirty=false; executing=true; scanRoot=getRootPosition();
 		nextVolume=new SectionMask(); nextObserved=new SectionMask();
 		parents=diagnosticUsers>0?new SectionMask[]{new SectionMask(),new SectionMask(),new SectionMask()}:null;
-		traceEnd=null;
+		traceEnd=null;unknownBoundary=null;unknownParent=null;unknownChunk=false;examined=0;
 		nextSensitive=new HashSet<>(); nextPlants=new LinkedHashMap<>();
 		queue=new int[1024]; head=tail=queuedCells=0;
 		World w=handler.getWorld();
@@ -200,6 +208,7 @@
 			finish(false,false,"root unavailable"); return;
 		}
 		nextObserved.add(scanRoot.x,scanRoot.y,scanRoot.z);
+		if(handler instanceof com.hbm.tileentity.machine.TileEntityAirPump && !isPositionAllowed(w,scanRoot)){traceEnd=scanRoot;finish(false,false,"выход клапана перекрыт");return;}
 		nextVolume.add(scanRoot.x,scanRoot.y,scanRoot.z);
 		push(scanRoot.x,scanRoot.y,scanRoot.z);
 	}
@@ -213,7 +222,7 @@
 			sensitive=sealed?nextSensitive:new HashSet<ThreeInts>();
 			plants=sealed?nextPlants:new LinkedHashMap<ThreeInts,Integer>();
 		}
-		ready=sealed; executing=false; queue=null;
+		ready=sealed; confirmedLeak=realLeak; executing=false; queue=null;
 		nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;
 		if(sealed) handler.onBlobCreated(this);
 		else if(realLeak && runDepress && leakPos!=null) decompress(leakPos,depressDir);
@@ -243,17 +252,17 @@
 			World w=handler.getWorld();
 			int radius=getBlobMaxRadius(), radius2=radius*radius;
 			for(int n=0; executing && n<limit && System.nanoTime()<deadline;n++) {
-				if(queuedCells==0) {finish(true,false,""); break;}
+				if(queuedCells==0) {if(unknownChunk){traceEnd=unknownParent;finish(false,false,"незагруженная граница");}else finish(true,false,""); break;}
 				int p=pop();
 				int x=scanRoot.x+(p>>18)-512, y=p&255, z=scanRoot.z+((p>>8)&1023)-512;
 				if(!loaded(w,x,z)) {finish(false,false,"chunk unloaded"); break;}
-				if(parents!=null)traceEnd=new ThreeInts(x,y,z);
+				examined++; if(parents!=null)traceEnd=new ThreeInts(x,y,z);
 				track(w,x,y,z);
 				for(ForgeDirection d:ForgeDirection.VALID_DIRECTIONS) {
 					int a=x+d.offsetX,b=y+d.offsetY,c=z+d.offsetZ;
 					if(b<0 || b>=256) {finish(false,true,"world boundary"); break;}
 					if(!nextObserved.add(a,b,c)) continue;
-					if(!loaded(w,a,c)) {finish(false,false,"unloaded boundary; waiting for chunk load"); break;}
+					if(!loaded(w,a,c)) {if(!unknownChunk){unknownChunk=true;unknownBoundary=new ThreeInts(a,b,c);unknownParent=new ThreeInts(x,y,z);}continue;}
 					if(!isPositionAllowed(w,new ThreeInts(a,b,c))) continue;
 					int dx=a-scanRoot.x,dy=b-scanRoot.y,dz=c-scanRoot.z;
 					if(dx*dx+dy*dy+dz*dz>radius2) {finish(false,true,"radius boundary"); break;}

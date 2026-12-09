@@ -24,7 +24,7 @@ import net.minecraftforge.event.world.BlockEvent;
 public final class InspectionServer {
     private static final SimpleNetworkWrapper NET=NetworkRegistry.INSTANCE.newSimpleChannel("hbm_inspect");
     private static final Map<UUID,Watching> WATCH=new HashMap<>();
-    private static final Map<UUID,Observer> OBS=new HashMap<>();
+    private static final Map<UUID,Observer> OBS=new java.util.concurrent.ConcurrentHashMap<>();
     private static final LeakMarker[] EMPTY=new LeakMarker[0];
     public static void init(){
         NET.registerMessage(InspectionPacket.Handler.class,InspectionPacket.class,0,Side.CLIENT);
@@ -36,7 +36,7 @@ public final class InspectionServer {
     }
     private static void say(ICommandSender p,String s){p.addChatMessage(new ChatComponentText(s));}
     private static final class Watching{
-        final AtmosphereBlob blob;final int dim;
+        final AtmosphereBlob blob;final int dim;String last="";
         Watching(AtmosphereBlob b,int d){blob=b;dim=d;}
     }
     private static void stopWatch(EntityPlayerMP p,boolean notify){
@@ -60,9 +60,23 @@ public final class InspectionServer {
             stopWatch(p,false);WATCH.put(p.getUniqueID(),new Watching(b,p.dimension));b.setLeakDiagnostics(true);
             ThreeInts root=b.getRootPosition();
             say(p,"HBM: клапан "+root.x+", "+root.y+", "+root.z+". Красный — вероятное отверстие, янтарный — граница проверки.");
-            send(p,0,true,b.getLeakDiagnosticStatus(),b.getLeakMarkers());
+            publishWatch(p,WATCH.get(p.getUniqueID()),true);
         }
     }
+    private static void publishWatch(EntityPlayerMP p,Watching w,boolean force){
+        LeakMarker[] ms=w.blob.getLeakMarkers();String status=w.blob.getLeakDiagnosticStatus();
+        send(p,0,true,status,ms);
+        StringBuilder k=new StringBuilder();for(LeakMarker m:ms)k.append(m.x).append(',').append(m.y).append(',').append(m.z).append(':').append(m.quality).append(';');
+        String key=k.toString();
+        if(force||!key.equals(w.last)){
+            if(force||!w.blob.isCalculating()){
+                say(p,"HBM: "+status);
+                for(LeakMarker m:ms)say(p,(m.quality==2?"Утечка":m.quality==1?"Вероятное отверстие":"Граница проверки")+" X="+m.x+" Y="+m.y+" Z="+m.z+" ("+Math.round(Math.sqrt(p.getDistanceSq(m.x+.5,m.y+.5,m.z+.5)))+" м)");
+                w.last=key;
+            }
+        }
+    }
+    public static boolean isObserver(EntityPlayer p){return p!=null && !p.worldObj.isRemote && OBS.containsKey(p.getUniqueID());}
     private static final class Observer{
         final GameType mode;final boolean invisible,clip,fly,allow,immune,edit;
         final double x,y,z;final int dim;
@@ -76,10 +90,10 @@ public final class InspectionServer {
     }
     private static void enter(EntityPlayerMP p){
         if(!OBS.containsKey(p.getUniqueID())){
-            OBS.put(p.getUniqueID(),new Observer(p));p.closeScreen();p.setGameType(GameType.ADVENTURE);
+            OBS.put(p.getUniqueID(),new Observer(p));p.closeScreen();
         }
         enforce(p);p.sendPlayerAbilities();send(p,1,true,"",EMPTY);
-        say(p,"HBM: режим наблюдателя (эмуляция 1.7.10). /gamemode 0, 1 или 2 — выход.");
+        say(p,"HBM: наблюдатель (отдельное состояние, Mixin). /gamemode 0, 1 или 2 — выход.");
     }
     private static void exit(EntityPlayerMP p,boolean restoreMode,boolean notify){
         Observer o=OBS.remove(p.getUniqueID());if(o==null)return;
@@ -112,19 +126,19 @@ public final class InspectionServer {
             return super.addTabCompletionOptions(s,args);
         }
     }
-    private static boolean active(EntityPlayer p){return !p.worldObj.isRemote && OBS.containsKey(p.getUniqueID());}
+    private static boolean active(EntityPlayer p){return isObserver(p);}
     @SubscribeEvent public void playerTick(TickEvent.PlayerTickEvent e){
         if(e.player.worldObj.isRemote || !(e.player instanceof EntityPlayerMP))return;
         EntityPlayerMP p=(EntityPlayerMP)e.player;
         if(active(p)){
-            if(p.theItemInWorldManager.getGameType()!=GameType.ADVENTURE)exit(p,false,true);
+            if(p.theItemInWorldManager.getGameType()!=OBS.get(p.getUniqueID()).mode)exit(p,false,true);
             else enforce(p);
         }
         if(e.phase!=TickEvent.Phase.END || p.ticksExisted%20!=0)return;
         Watching w=WATCH.get(p.getUniqueID());
         if(w!=null){
             if(w.dim!=p.dimension||w.blob.isDisposed()||!p.canCommandSenderUseCommand(2,"hbmleak"))stopWatch(p,true);
-            else send(p,0,true,w.blob.getLeakDiagnosticStatus(),w.blob.getLeakMarkers());
+            else publishWatch(p,w,false);
         }
     }
     @SubscribeEvent public void logout(PlayerEvent.PlayerLoggedOutEvent e){
@@ -142,5 +156,5 @@ public final class InspectionServer {
     @SubscribeEvent public void pickup(EntityItemPickupEvent e){if(active(e.entityPlayer))e.setCanceled(true);}
     @SubscribeEvent public void toss(ItemTossEvent e){if(e.player!=null&&active(e.player)&&e.player.inventory.addItemStackToInventory(e.entityItem.getEntityItem()))e.setCanceled(true);}
     @SubscribeEvent public void breakBlock(BlockEvent.BreakEvent e){if(active(e.getPlayer()))e.setCanceled(true);}
-    @SubscribeEvent public void damage(LivingAttackEvent e){if(e.entityLiving instanceof EntityPlayer&&active((EntityPlayer)e.entityLiving))e.setCanceled(true);}
+    @SubscribeEvent(priority=cpw.mods.fml.common.eventhandler.EventPriority.HIGHEST) public void damage(LivingAttackEvent e){if(e.entityLiving instanceof EntityPlayer&&active((EntityPlayer)e.entityLiving))e.setCanceled(true);}
 }

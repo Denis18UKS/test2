@@ -105,9 +105,28 @@ write(p,s)
 p=base/"tileentity/machine/TileEntityAirPump.java"
 s=p.read_text(encoding="utf-8")
 s=replace(s,"} else {\n\t\t\t\t\t\t\tcurrentBlob = null;\n\t\t\t\t\t\t}","}")
-s=replace(s,"if(currentBlob == null) {\n\t\t\t\t\t\t// Venting to vacuum","if(currentBlob == null || (!currentBlob.isCalculating() && currentBlob.getBlobSize()==0)) {\n\t\t\t\t\t\t// Venting to vacuum; do not vent while geometry is being checked.")
+s=replace(s,"if(currentBlob == null) {\n\t\t\t\t\t\t// Venting to vacuum","if(currentBlob == null || currentBlob.hasConfirmedLeak()) {\n\t\t\t\t\t\t// Venting to vacuum; do not vent while geometry is being checked.")
 s=replace(s,"if(registered) {\n\t\t\t\t\tChunkAtmosphereManager.proxy.unregisterAtmosphere(this);\n\t\t\t\t\tregistered = false;\n\t\t\t\t\tcurrentBlob = null;\n\t\t\t\t\tairFill = 0;\n\t\t\t\t\twasteFill = 0;\n\t\t\t\t}","if(registered) {\n\t\t\t\t\t// Gas depletion does not invalidate room geometry.\n\t\t\t\t\tairFill=0; wasteFill=0;\n\t\t\t\t}")
 s=replace(s,"public void invalidate() {\n\t\tsuper.invalidate();","public void onChunkUnload() {\n\t\tif(registered) {ChunkAtmosphereManager.proxy.unregisterAtmosphere(this);registered=false;currentBlob=null;}\n\t\tsuper.onChunkUnload();\n\t}\n\n\t@Override\n\tpublic void invalidate() {\n\t\tsuper.invalidate();")
 s=replace(s,"if(airFill < 1) airFill = 1;","if(airFill < 0) airFill = 0;")
+# The top face is the gas outlet; the housing itself is not a gas cell.
+s=replace(s,"return new ThreeInts(xCoord, yCoord, zCoord);","return new ThreeInts(xCoord, yCoord + 1, zCoord);")
+s=replace(s,"getAtmosphere(worldObj, xCoord, yCoord, zCoord)","getAtmosphere(worldObj, xCoord, yCoord + 1, zCoord)")
+s=replace(s,"private AtmosphereBlob currentBlob;","private AtmosphereBlob currentBlob;\n\tprivate boolean clientSealed;")
+s=replace(s,"buf.writeInt(onTicks);","buf.writeInt(onTicks);\n\t\tbuf.writeBoolean(currentBlob != null && currentBlob.isReady());")
+s=replace(s,"onTicks = buf.readInt();","onTicks = buf.readInt();\n\t\tclientSealed = buf.readBoolean();")
+s=replace(s,"return airFill > 1;","return worldObj.isRemote ? clientSealed : currentBlob != null && currentBlob.isReady();")
+s=replace(s,"public boolean hasSeal() {",'''public void ensureInspectionRegistration() {
+		if(!worldObj.isRemote && !registered) {
+			ChunkAtmosphereManager.proxy.registerAtmosphere(this);
+			registered=true;
+		}
+	}
+
+	public boolean hasSeal() {''')
+write(p,s)
+p=base/"blocks/generic/BlockAirPump.java"
+s=p.read_text(encoding="utf-8")
+s=replace(s,"public boolean isSealed(World world, int x, int y, int z) {\n\t\treturn false;","public boolean isSealed(World world, int x, int y, int z) {\n\t\treturn true;")
 write(p,s)
 print("Sectional atmosphere integrated; Minecraft smoke tests required.")
