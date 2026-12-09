@@ -17,6 +17,7 @@ import net.minecraft.util.*;
 import net.minecraft.world.WorldSettings.GameType;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
+import net.minecraftforge.event.entity.item.ItemTossEvent;
 import net.minecraftforge.event.entity.player.*;
 import net.minecraftforge.event.world.BlockEvent;
 
@@ -139,7 +140,7 @@ public final class InspectionServer {
     @SubscribeEvent public void attack(AttackEntityEvent e){if(active(e.entityPlayer))e.setCanceled(true);}
     @SubscribeEvent public void useEntity(EntityInteractEvent e){if(active(e.entityPlayer))e.setCanceled(true);}
     @SubscribeEvent public void pickup(EntityItemPickupEvent e){if(active(e.entityPlayer))e.setCanceled(true);}
-    @SubscribeEvent public void toss(ItemTossEvent e){if(e.player!=null&&active(e.player))e.setCanceled(true);}
+    @SubscribeEvent public void toss(ItemTossEvent e){if(e.player!=null&&active(e.player)&&e.player.inventory.addItemStackToInventory(e.entityItem.getEntityItem()))e.setCanceled(true);}
     @SubscribeEvent public void breakBlock(BlockEvent.BreakEvent e){if(active(e.getPlayer()))e.setCanceled(true);}
     @SubscribeEvent public void damage(LivingAttackEvent e){if(e.entityLiving instanceof EntityPlayer&&active((EntityPlayer)e.entityLiving))e.setCanceled(true);}
 }

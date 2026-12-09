@@ -154,7 +154,7 @@
 		if(!sensitive.isEmpty()) effects.add(sensitive.iterator());
 		sensitive=new HashSet<>(); plants=new LinkedHashMap<>();
 		volume=new SectionMask(); queue=null; nextVolume=null; nextObserved=null;
-		nextPlants=null; nextSensitive=null;
+		nextPlants=null; nextSensitive=null; parents=null;traceEnd=null;markers=new com.hbm.inspection.LeakMarker[0];
 		ChunkAtmosphereManager.proxy.queueBlob(this);
 	}
 	public Set<ThreeInts> getLocations() {
@@ -272,7 +272,7 @@
 			}
 		} catch(Exception e) {
 			ready=false; dirty=false; executing=false; queue=null;
-			nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;
+			nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;parents=null;traceEnd=null;markers=new com.hbm.inspection.LeakMarker[0];diagnosticStatus="Ошибка расчёта";
 			MainRegistry.logger.warn("Section atmosphere scan failed at "+getRootPosition(),e);
 		}
 		return !disposed && (isCalculating() || !effects.isEmpty());

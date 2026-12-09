@@ -30,6 +30,7 @@ public final class InspectionClient {
             applied=true;mc.thePlayer.noClip=true;mc.thePlayer.capabilities.isFlying=true;mc.thePlayer.fallDistance=0;
             KeyBinding.setKeyBindState(mc.gameSettings.keyBindAttack.getKeyCode(),false);
             KeyBinding.setKeyBindState(mc.gameSettings.keyBindUseItem.getKeyCode(),false);
+            KeyBinding.setKeyBindState(mc.gameSettings.keyBindDrop.getKeyCode(),false);
             if(mc.currentScreen instanceof GuiInventory)mc.displayGuiScreen(null);
         } else if(applied){mc.thePlayer.noClip=false;applied=false;}
     }
