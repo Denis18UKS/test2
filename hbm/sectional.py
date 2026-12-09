@@ -28,6 +28,7 @@ s=replace(s,"int oldMeta = entry.getValue();\n\t\t\tBlock block", "int oldMeta =
 s=replace(s,"plants.put(new ThreeInts(x, y, z), world.getBlockMetadata(x, y, z));","if(contains(x,y,z)) { ThreeInts p=new ThreeInts(x,y,z); plants.put(p,world.getBlockMetadata(x,y,z)); sensitive.add(p); }")
 write(p,s)
 write(base/"handler/atmosphere/SectionMask.java",(pathlib.Path(__file__).parent/"SectionMask.java").read_text(encoding="utf-8"))
+write(base/"handler/atmosphere/SectionFrontier.java",(pathlib.Path(__file__).parent/"SectionFrontier.java").read_text(encoding="utf-8"))
 p=base/"handler/atmosphere/ChunkAtmosphereHandler.java"
 s=p.read_text(encoding="utf-8")
 s=replace(s,"private final int MAX_BLOB_RADIUS = 256;",'''private final int MAX_BLOB_RADIUS = 256;
@@ -44,6 +45,10 @@ s=replace(s,"private final int MAX_BLOB_RADIUS = 256;",'''private final int MAX_
 			AtmosphereBlob blob=q.pollFirst();
 			if(blob==null)break;
 			blob.scheduled=false;
+			if(blob.canReuseRoom() && blob.unlimitedRoom()) {
+				HashMap<IAtmosphereProvider,AtmosphereBlob> map=worldBlobs.get(world.provider.dimensionId);
+				if(map!=null)for(AtmosphereBlob other:map.values())if(blob.reuseRoom(other))break;
+			}
 			if(blob.step(deadline,256))queueBlob(blob);
 		}
 	}
@@ -82,6 +87,7 @@ s=replace(s,"worldBlobs.remove(event.world.provider.dimensionId);","worldBlobs.r
 s=replace(s,"tickTerraforming(tick.world);","tickScans(tick.world);\n\t\ttickTerraforming(tick.world);")
 s=replace(s,"HashMap<IAtmosphereProvider, AtmosphereBlob> blobs = worldBlobs.get(tick.world.provider.dimensionId);\n\t\tfor","HashMap<IAtmosphereProvider, AtmosphereBlob> blobs = worldBlobs.get(tick.world.provider.dimensionId);\n\t\tif(blobs==null)return;\n\t\tfor")
 s=replace(s,"return getBlobsWithinRadius(world, pos, MAX_BLOB_RADIUS);","return getBlobsWithinRadius(world, pos, MAX_BLOB_RADIUS+1);")
+s=replace(s,"if(blob.getRootPosition().getDistanceSquared(pos) <= radiusSqr) {","if(blob.unlimitedRoom() || blob.getRootPosition().getDistanceSquared(pos) <= radiusSqr) {")
 # Explosions also invalidate pending / failed scans; no need to test published geometry.
 start=s.index("\t\t\tfor(ThreeInts pos : pair.value)")
 end=s.index("\n\t\t}\n\n\t\texplosions.clear();",start)
@@ -112,11 +118,11 @@ s=replace(s,"if(airFill < 1) airFill = 1;","if(airFill < 0) airFill = 0;")
 # The top face is the gas outlet; the housing itself is not a gas cell.
 s=replace(s,"return new ThreeInts(xCoord, yCoord, zCoord);","return new ThreeInts(xCoord, yCoord + 1, zCoord);")
 s=replace(s,"getAtmosphere(worldObj, xCoord, yCoord, zCoord)","getAtmosphere(worldObj, xCoord, yCoord + 1, zCoord)")
-s=replace(s,"private AtmosphereBlob currentBlob;","private AtmosphereBlob currentBlob;\n\tprivate boolean clientSealed;")
-s=replace(s,"buf.writeInt(onTicks);","buf.writeInt(onTicks);\n\t\tbuf.writeBoolean(currentBlob != null && currentBlob.isReady());")
-s=replace(s,"onTicks = buf.readInt();","onTicks = buf.readInt();\n\t\tclientSealed = buf.readBoolean();")
+s=replace(s,"private AtmosphereBlob currentBlob;","private AtmosphereBlob currentBlob;\n\tprivate boolean clientSealed;\n\tprivate int clientSealState;")
+s=replace(s,"buf.writeInt(onTicks);","buf.writeInt(onTicks);\n\t\tbuf.writeByte(currentBlob==null?0:currentBlob.isReady()?1:currentBlob.hasConfirmedLeak()?2:currentBlob.isCalculating()?3:4);")
+s=replace(s,"onTicks = buf.readInt();","onTicks = buf.readInt();\n\t\tclientSealState = buf.readUnsignedByte();\n\t\tclientSealed = clientSealState==1;")
 s=replace(s,"return airFill > 1;","return worldObj.isRemote ? clientSealed : currentBlob != null && currentBlob.isReady();")
-s=replace(s,"public boolean hasSeal() {",'''public void ensureInspectionRegistration() {
+s=replace(s,"public boolean hasSeal() {",'''public int getSealState() {return worldObj.isRemote?clientSealState:currentBlob==null?0:currentBlob.isReady()?1:currentBlob.hasConfirmedLeak()?2:currentBlob.isCalculating()?3:4;}\n\n\tpublic void ensureInspectionRegistration() {
 		if(!worldObj.isRemote && !registered) {
 			ChunkAtmosphereManager.proxy.registerAtmosphere(this);
 			registered=true;
@@ -128,5 +134,6 @@ write(p,s)
 p=base/"blocks/generic/BlockAirPump.java"
 s=p.read_text(encoding="utf-8")
 s=replace(s,"public boolean isSealed(World world, int x, int y, int z) {\n\t\treturn false;","public boolean isSealed(World world, int x, int y, int z) {\n\t\treturn true;")
+s=replace(s,"} else if(!pump.hasSeal()) {","} else if(pump.getSealState()==3) {\n\t\t\ttext.add(EnumChatFormatting.GOLD + \"Проверка герметичности...\");\n\t\t} else if(pump.getSealState()==0 || pump.getSealState()==4) {\n\t\t\ttext.add(EnumChatFormatting.GOLD + \"Герметичность не определена (/hbmleak)\");\n\t\t} else if(!pump.hasSeal()) {")
 write(p,s)
 print("Sectional atmosphere integrated; Minecraft smoke tests required.")

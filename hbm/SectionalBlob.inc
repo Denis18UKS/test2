@@ -10,15 +10,16 @@
 	private Set<ThreeInts> nextSensitive;
 	private LinkedHashMap<ThreeInts,Integer> nextPlants;
 	private LinkedHashMap<ThreeInts,Integer> plants = new LinkedHashMap<>();
-	private int[] queue;
-	private int head, tail, queuedCells;
+	private SectionFrontier queue;
+	private SectionMask escapeProof=new SectionMask();
+	private final java.util.HashMap<Long,Integer> roofCache=new java.util.HashMap<>();
 	private ThreeInts scanRoot, leakPos;
 	private int diagnosticUsers;
 	private SectionMask[] parents;
 	private ThreeInts traceEnd, unknownBoundary, unknownParent;
 	private boolean unknownChunk, confirmedLeak;
 	public boolean hasConfirmedLeak(){return confirmedLeak&&!isCalculating();}
-	private int examined;
+	private long examined;
 	private com.hbm.inspection.LeakMarker[] markers=new com.hbm.inspection.LeakMarker[0];
 	private String diagnosticStatus="Нет результата";
 	public boolean isDisposed(){return disposed;}
@@ -65,7 +66,7 @@
 				int a=x+f.offsetX,c=y+f.offsetY,k=z+f.offsetZ;
 				if(nextObserved.contains(a,c,k)&&!nextVolume.contains(a,c,k)&&loaded(handler.getWorld(),a,k))score++;
 			}
-			int dx=x-scanRoot.x,dy=y-scanRoot.y,dz=z-scanRoot.z;
+			long dx=(long)x-scanRoot.x,dy=(long)y-scanRoot.y,dz=(long)z-scanRoot.z;
 			if(score>=2&&dx*dx+dy*dy+dz*dz>1&&score>=bestScore){
 				if(score>bestScore){best.clear();bestScore=score;}
 				if(best.size()==6)best.remove(0);
@@ -88,13 +89,13 @@
 	private boolean executing;
 	public boolean runDepress;
 	public ForgeDirection depressDir = ForgeDirection.UP;
-	private static final int MAX_CELLS = 8_000_000;
-	private static final int MAX_FRONTIER = 1 << 20;
+	public boolean unlimitedRoom(){return handler instanceof com.hbm.tileentity.machine.TileEntityAirPump;}
 	private static final java.util.concurrent.ConcurrentHashMap<Block,Boolean> fullBounds = new java.util.concurrent.ConcurrentHashMap<>();
 
 	public AtmosphereBlob(IAtmosphereProvider handler) { this.handler=handler; }
 
 	public boolean isCalculating() { return dirty || executing; }
+	boolean canReuseRoom(){return dirty&&!disposed&&!runDepress;}
 	public boolean isReady() { return ready; }
 	private boolean loaded(World w,int x,int z) {
 		return !(w instanceof WorldServer) || ((WorldServer)w).getChunkProvider().chunkExists(x>>4,z>>4);
@@ -110,7 +111,7 @@
 	}
 	public void invalidateAt(ThreeInts pos,boolean depress,ForgeDirection dir) {
 		if(disposed) return;
-		if(!pos.equals(getRootPosition()) && !relevant(observed,pos) && !relevant(nextObserved,pos)) return;
+		if(!pos.equals(getRootPosition()) && !relevant(observed,pos) && !relevant(nextObserved,pos) && !relevant(escapeProof,pos)) return;
 		if(depress && ready) { runDepress=true; depressDir=dir; leakPos=pos; }
 		request();
 	}
@@ -118,6 +119,7 @@
 		if(disposed)return;
 		if(pos.equals(getRootPosition())){request();return;}
 		boolean currentScan=relevant(nextObserved,pos);
+		if(relevant(escapeProof,pos)){request();return;}
 		if(!currentScan && !relevant(observed,pos))return;
 		boolean wasOpen=relevant(currentScan?nextVolume:observedOpen,pos);
 		if(wasOpen==!sealed) return;
@@ -139,12 +141,12 @@
 		}
 	}
 	public void chunkChanged(int cx,int cz) {
-		if(observed.touchesChunk(cx,cz) || (nextObserved!=null && nextObserved.touchesChunk(cx,cz))) request();
+		if(observed.touchesChunk(cx,cz) || escapeProof.touchesChunk(cx,cz) || (nextObserved!=null && nextObserved.touchesChunk(cx,cz))) request();
 	}
 	public void dispose() {
 		disposed=true; ready=false; dirty=false; executing=false;
 		queue=null; nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;
-		effects.clear(); parents=null;traceEnd=null;markers=new com.hbm.inspection.LeakMarker[0];
+		effects.clear();roofCache.clear();escapeProof=new SectionMask(); parents=null;traceEnd=null;markers=new com.hbm.inspection.LeakMarker[0];
 		volume=new SectionMask(); observed=new SectionMask(); observedOpen=new SectionMask(); sensitive.clear(); plants.clear();
 	}
 	public void addBlock(int x,int y,int z) { addBlock(new ThreeInts(x,y,z)); }
@@ -182,27 +184,38 @@
 			}
 		});
 	}
-	private int pack(int x,int y,int z) {
-		return ((x-scanRoot.x+512)<<18) | ((z-scanRoot.z+512)<<8) | y;
-	}
-	private boolean push(int x,int y,int z) {
-		if(queuedCells==queue.length) {
-			if(queue.length>=MAX_FRONTIER) return false;
-			int[] bigger=new int[queue.length*2];
-			for(int i=0;i<queuedCells;i++) bigger[i]=queue[(head+i)&(queue.length-1)];
-			queue=bigger; head=0; tail=queuedCells;
+	/** A vertical escape is only proven after checking actual sealing blocks, including glass. */
+	private boolean reachesSky(World w,int x,int y,int z) {
+		if(!unlimitedRoom() || w.provider.hasNoSky || !w.canBlockSeeTheSky(x,y,z))return false;
+		long key=((long)x<<32)|(z&0xffffffffL);
+		Integer roof=roofCache.get(key);
+		if(roof!=null && roof>y)return false;
+		for(int h=255;h>y;h--){
+			if(isBlockSealed(w,x,h,z)){roofCache.put(key,h);return false;}
 		}
-		queue[tail]=pack(x,y,z); tail=(tail+1)&(queue.length-1); queuedCells++;
+		for(int h=y;h<256;h++)escapeProof.add(x,h,z);
 		return true;
 	}
-	private int pop() {int p=queue[head]; head=(head+1)&(queue.length-1); queuedCells--; return p;}
+	/** Reuse published section masks, never an unfinished or leaking search. */
+	boolean reuseRoom(AtmosphereBlob other) {
+		if(other==this||!unlimitedRoom()||!other.unlimitedRoom()||!other.ready)return false;
+		ThreeInts root=getRootPosition();
+		if(!other.contains(root))return false;
+		volume=other.volume;observed=other.observed;observedOpen=other.observedOpen;
+		sensitive=new HashSet<>(other.sensitive);plants=new LinkedHashMap<>(other.plants);
+		ready=true;confirmedLeak=false;dirty=false;executing=false;queue=null;
+		nextVolume=null;nextObserved=null;nextSensitive=null;nextPlants=null;parents=null;traceEnd=null;
+		escapeProof=new SectionMask();roofCache.clear();
+		markers=new com.hbm.inspection.LeakMarker[0];diagnosticStatus="Герметично (общий кеш)";
+		handler.onBlobCreated(this);return true;
+	}
 	private void begin() {
 		dirty=false; executing=true; scanRoot=getRootPosition();
 		nextVolume=new SectionMask(); nextObserved=new SectionMask();
 		parents=diagnosticUsers>0?new SectionMask[]{new SectionMask(),new SectionMask(),new SectionMask()}:null;
 		traceEnd=null;unknownBoundary=null;unknownParent=null;unknownChunk=false;examined=0;
 		nextSensitive=new HashSet<>(); nextPlants=new LinkedHashMap<>();
-		queue=new int[1024]; head=tail=queuedCells=0;
+		queue=new SectionFrontier(); escapeProof=new SectionMask();roofCache.clear();
 		World w=handler.getWorld();
 		if(scanRoot.y<0 || scanRoot.y>=256 || !loaded(w,scanRoot.x,scanRoot.z)) {
 			finish(false,false,"root unavailable"); return;
@@ -210,7 +223,7 @@
 		nextObserved.add(scanRoot.x,scanRoot.y,scanRoot.z);
 		if(handler instanceof com.hbm.tileentity.machine.TileEntityAirPump && !isPositionAllowed(w,scanRoot)){traceEnd=scanRoot;finish(false,false,"выход клапана перекрыт");return;}
 		nextVolume.add(scanRoot.x,scanRoot.y,scanRoot.z);
-		push(scanRoot.x,scanRoot.y,scanRoot.z);
+		queue.push(scanRoot.x,scanRoot.y,scanRoot.z);
 	}
 	private void finish(boolean sealed,boolean realLeak,String reason) {
 		captureDiagnostic(sealed,realLeak,reason);
@@ -222,7 +235,7 @@
 			sensitive=sealed?nextSensitive:new HashSet<ThreeInts>();
 			plants=sealed?nextPlants:new LinkedHashMap<ThreeInts,Integer>();
 		}
-		ready=sealed; confirmedLeak=realLeak; executing=false; queue=null;
+		ready=sealed; confirmedLeak=realLeak; executing=false; queue=null;roofCache.clear();
 		nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;
 		if(sealed) handler.onBlobCreated(this);
 		else if(realLeak && runDepress && leakPos!=null) decompress(leakPos,depressDir);
@@ -250,13 +263,17 @@
 		try {
 			if(dirty) begin();
 			World w=handler.getWorld();
-			int radius=getBlobMaxRadius(), radius2=radius*radius;
+			long radius=getBlobMaxRadius(), radius2=radius*radius;
+			// No geometric room limit. Only stop safely if the JVM is actually short of heap.
+			Runtime rt=Runtime.getRuntime();
+			if(executing && rt.maxMemory()-rt.totalMemory()+rt.freeMemory()<16L*1024*1024){finish(false,false,"недостаточно памяти JVM");}
 			for(int n=0; executing && n<limit && System.nanoTime()<deadline;n++) {
-				if(queuedCells==0) {if(unknownChunk){traceEnd=unknownParent;finish(false,false,"незагруженная граница");}else finish(true,false,""); break;}
-				int p=pop();
-				int x=scanRoot.x+(p>>18)-512, y=p&255, z=scanRoot.z+((p>>8)&1023)-512;
+				if(queue.isEmpty()) {if(unknownChunk){traceEnd=unknownParent;finish(false,false,"незагруженная граница");}else finish(true,false,""); break;}
+				long p=queue.pop();
+				int x=SectionFrontier.x(p), y=SectionFrontier.y(p), z=SectionFrontier.z(p);
 				if(!loaded(w,x,z)) {finish(false,false,"chunk unloaded"); break;}
 				examined++; if(parents!=null)traceEnd=new ThreeInts(x,y,z);
+				if(reachesSky(w,x,y,z)){traceEnd=new ThreeInts(x,y,z);finish(false,true,"открытый путь к небу");break;}
 				track(w,x,y,z);
 				for(ForgeDirection d:ForgeDirection.VALID_DIRECTIONS) {
 					int a=x+d.offsetX,b=y+d.offsetY,c=z+d.offsetZ;
@@ -264,9 +281,9 @@
 					if(!nextObserved.add(a,b,c)) continue;
 					if(!loaded(w,a,c)) {if(!unknownChunk){unknownChunk=true;unknownBoundary=new ThreeInts(a,b,c);unknownParent=new ThreeInts(x,y,z);}continue;}
 					if(!isPositionAllowed(w,new ThreeInts(a,b,c))) continue;
-					int dx=a-scanRoot.x,dy=b-scanRoot.y,dz=c-scanRoot.z;
-					if(dx*dx+dy*dy+dz*dz>radius2) {finish(false,true,"radius boundary"); break;}
-					if(nextVolume.size()>=MAX_CELLS || !push(a,b,c)) {finish(false,false,"scan memory safety limit"); break;}
+					long dx=(long)a-scanRoot.x,dy=(long)b-scanRoot.y,dz=(long)c-scanRoot.z;
+					if(!unlimitedRoom() && dx*dx+dy*dy+dz*dz>radius2) {finish(false,true,"граница другого источника газа"); break;}
+					queue.push(a,b,c);
 					nextVolume.add(a,b,c);
 					parent(a,b,c,d.getOpposite().ordinal());
 				}

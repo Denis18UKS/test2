@@ -60,14 +60,17 @@ change("handler/atmosphere/ChunkAtmosphereHandler.java","private final int MAX_B
 			if(!(obj instanceof com.hbm.tileentity.machine.TileEntityAirPump))continue;
 			com.hbm.tileentity.machine.TileEntityAirPump pump=(com.hbm.tileentity.machine.TileEntityAirPump)obj;
 			if(pump.isInvalid())continue;
-			double d=pump.getRootPosition().getDistanceSquared(pos);
-			if(d<=MAX_BLOB_RADIUS*MAX_BLOB_RADIUS && d<distance){distance=d;nearest=pump;}
+			double dx=(double)pump.xCoord-pos.x,dy=(double)pump.yCoord-pos.y,dz=(double)pump.zCoord-pos.z;
+			double d=dx*dx+dy*dy+dz*dz;
+			if(d<distance){distance=d;nearest=pump;}
 		}
 		if(nearest!=null)nearest.ensureInspectionRegistration();
 		distance=Double.MAX_VALUE;
 		for(AtmosphereBlob b:getBlobsWithinRadius(world,pos,MAX_BLOB_RADIUS)){
 			if(!(b.handler instanceof com.hbm.tileentity.machine.TileEntityAirPump))continue;
-			double d=b.getRootPosition().getDistanceSquared(pos);
+			ThreeInts root=b.getRootPosition();
+			double dx=(double)root.x-pos.x,dy=(double)root.y-pos.y,dz=(double)root.z-pos.z;
+			double d=dx*dx+dy*dy+dz*dz;
 			if(d<distance){distance=d;best=b;}
 		}
 		return best;

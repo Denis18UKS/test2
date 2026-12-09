@@ -56,7 +56,7 @@ public final class InspectionServer {
             if(args.length==3){x=parseInt(s,args[0]);y=parseInt(s,args[1]);z=parseInt(s,args[2]);}
             else if(args.length!=0 && !(args.length==1 && "on".equalsIgnoreCase(args[0])))throw new WrongUsageException(getCommandUsage(s));
             AtmosphereBlob b=ChunkAtmosphereManager.proxy.findInspectionBlob(p.worldObj,new ThreeInts(x,y,z));
-            if(b==null){say(p,"HBM: активный воздушный клапан в радиусе 256 блоков не найден.");return;}
+            if(b==null){say(p,"HBM: воздушный клапан в загруженных чанках не найден.");return;}
             stopWatch(p,false);WATCH.put(p.getUniqueID(),new Watching(b,p.dimension));b.setLeakDiagnostics(true);
             ThreeInts root=b.getRootPosition();
             say(p,"HBM: клапан "+root.x+", "+root.y+", "+root.z+". Красный — вероятное отверстие, янтарный — граница проверки.");

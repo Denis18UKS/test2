@@ -11,7 +11,7 @@ final class SectionMask implements Iterable<int[]> {
     private final Map<Long,BitSet> sections = new HashMap<>();
     private long cachedKey = Long.MIN_VALUE;
     private BitSet cached;
-    private int count;
+    private long count;
     private static long key(int x,int y,int z) {
         return ((long)(x >> 4) & 0x3ffffffL) << 30
             | ((long)(z >> 4) & 0x3ffffffL) << 4 | (y >> 4);
@@ -39,7 +39,8 @@ final class SectionMask implements Iterable<int[]> {
         for(int y=0;y<256;y+=16) if(sections.containsKey(key(cx<<4,y,cz<<4))) return true;
         return false;
     }
-    int size() {return count;}
+    int size() {return (int)Math.min(Integer.MAX_VALUE,count);}
+    long longSize(){return count;}
     private static int signed26(long n) {return ((int)n << 6) >> 6;}
     public Iterator<int[]> iterator() {
         return new Iterator<int[]>() {
