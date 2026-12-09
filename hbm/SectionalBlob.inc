@@ -13,6 +13,68 @@
 	private int[] queue;
 	private int head, tail, queuedCells;
 	private ThreeInts scanRoot, leakPos;
+	private int diagnosticUsers;
+	private SectionMask[] parents;
+	private ThreeInts traceEnd;
+	private com.hbm.inspection.LeakMarker[] markers=new com.hbm.inspection.LeakMarker[0];
+	private String diagnosticStatus="Нет результата";
+	public boolean isDisposed(){return disposed;}
+	public void setLeakDiagnostics(boolean enabled){
+		if(enabled){if(diagnosticUsers++==0&&!ready)request();}
+		else diagnosticUsers=Math.max(0,diagnosticUsers-1);
+	}
+	public com.hbm.inspection.LeakMarker[] getLeakMarkers(){return markers;}
+	public String getLeakDiagnosticStatus(){
+		return disposed?"Клапан отключён":isCalculating()?"Расчёт герметичности...":ready?"Герметично":diagnosticStatus;
+	}
+	private void parent(int x,int y,int z,int dir){
+		if(parents!=null)for(int i=0;i<3;i++)if((dir&(1<<i))!=0)parents[i].add(x,y,z);
+	}
+	private int parentDirection(int x,int y,int z){
+		int d=0;for(int i=0;i<3;i++)if(parents[i].contains(x,y,z))d|=1<<i;return d;
+	}
+	private void captureDiagnostic(boolean sealed,boolean realLeak,String reason){
+		markers=new com.hbm.inspection.LeakMarker[0];
+		diagnosticStatus=sealed?"Герметично":realLeak?"Негерметично: вероятные отверстия":("Проверка не завершена: "+reason);
+		if(sealed||diagnosticUsers==0)return;
+		if(realLeak&&runDepress&&leakPos!=null){
+			markers=new com.hbm.inspection.LeakMarker[]{new com.hbm.inspection.LeakMarker(leakPos.x,leakPos.y,leakPos.z,depressDir.ordinal(),2)};
+			diagnosticStatus="Утечка после изменения стены";
+			return;
+		}
+		if(parents==null||traceEnd==null)return;
+		// Backtrack a bounded portion of the already computed path, without new world reads.
+		// Narrow cross sections are candidates, not proven unique holes.
+		int x=traceEnd.x,y=traceEnd.y,z=traceEnd.z;
+		java.util.ArrayList<com.hbm.inspection.LeakMarker> best=new java.util.ArrayList<>();
+		int bestScore=1;
+		for(int n=0;n<1024;n++){
+			if(x==scanRoot.x&&y==scanRoot.y&&z==scanRoot.z)break;
+			int d=parentDirection(x,y,z);if(d>5)break;
+			ForgeDirection dir=ForgeDirection.VALID_DIRECTIONS[d];
+			int score=0;
+			for(ForgeDirection f:ForgeDirection.VALID_DIRECTIONS){
+				if(f==dir||f==dir.getOpposite())continue;
+				int a=x+f.offsetX,c=y+f.offsetY,k=z+f.offsetZ;
+				if(nextObserved.contains(a,c,k)&&!nextVolume.contains(a,c,k))score++;
+			}
+			int dx=x-scanRoot.x,dy=y-scanRoot.y,dz=z-scanRoot.z;
+			if(score>=2&&dx*dx+dy*dy+dz*dz>4&&score>=bestScore){
+				if(score>bestScore){best.clear();bestScore=score;}
+				if(best.size()==6)best.remove(0);
+				best.add(new com.hbm.inspection.LeakMarker(x,y,z,d,1));
+			}
+			x+=dir.offsetX;y+=dir.offsetY;z+=dir.offsetZ;
+		}
+		if(best.isEmpty()){
+			markers=new com.hbm.inspection.LeakMarker[]{new com.hbm.inspection.LeakMarker(traceEnd.x,traceEnd.y,traceEnd.z,0,0)};
+			diagnosticStatus="Путь воздуха найден; точное отверстие не определено";
+		}else{
+			java.util.Collections.reverse(best);
+			markers=best.toArray(new com.hbm.inspection.LeakMarker[best.size()]);
+			if(!realLeak)diagnosticStatus="Вероятный выход воздуха; граница чанков/лимита";
+		}
+	}
 	private boolean dirty, disposed;
 	private volatile boolean ready;
 	boolean scheduled;
@@ -36,6 +98,7 @@
 	private void request() {
 		if(disposed) return;
 		dirty=true; ready=false;
+		markers=new com.hbm.inspection.LeakMarker[0];
 		ChunkAtmosphereManager.proxy.queueBlob(this);
 	}
 	public void invalidateAt(ThreeInts pos,boolean depress,ForgeDirection dir) {
@@ -73,7 +136,7 @@
 	public void dispose() {
 		disposed=true; ready=false; dirty=false; executing=false;
 		queue=null; nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;
-		effects.clear();
+		effects.clear(); parents=null;traceEnd=null;markers=new com.hbm.inspection.LeakMarker[0];
 		volume=new SectionMask(); observed=new SectionMask(); observedOpen=new SectionMask(); sensitive.clear(); plants.clear();
 	}
 	public void addBlock(int x,int y,int z) { addBlock(new ThreeInts(x,y,z)); }
@@ -128,6 +191,8 @@
 	private void begin() {
 		dirty=false; executing=true; scanRoot=getRootPosition();
 		nextVolume=new SectionMask(); nextObserved=new SectionMask();
+		parents=diagnosticUsers>0?new SectionMask[]{new SectionMask(),new SectionMask(),new SectionMask()}:null;
+		traceEnd=null;
 		nextSensitive=new HashSet<>(); nextPlants=new LinkedHashMap<>();
 		queue=new int[1024]; head=tail=queuedCells=0;
 		World w=handler.getWorld();
@@ -139,6 +204,8 @@
 		push(scanRoot.x,scanRoot.y,scanRoot.z);
 	}
 	private void finish(boolean sealed,boolean realLeak,String reason) {
+		captureDiagnostic(sealed,realLeak,reason);
+		parents=null;traceEnd=null;
 		observed=nextObserved; observedOpen=nextVolume;
 		if(sealed || realLeak) {
 			if(!sensitive.isEmpty()) effects.add(sensitive.iterator());
@@ -180,6 +247,7 @@
 				int p=pop();
 				int x=scanRoot.x+(p>>18)-512, y=p&255, z=scanRoot.z+((p>>8)&1023)-512;
 				if(!loaded(w,x,z)) {finish(false,false,"chunk unloaded"); break;}
+				if(parents!=null)traceEnd=new ThreeInts(x,y,z);
 				track(w,x,y,z);
 				for(ForgeDirection d:ForgeDirection.VALID_DIRECTIONS) {
 					int a=x+d.offsetX,b=y+d.offsetY,c=z+d.offsetZ;
@@ -191,6 +259,7 @@
 					if(dx*dx+dy*dy+dz*dz>radius2) {finish(false,true,"radius boundary"); break;}
 					if(nextVolume.size()>=MAX_CELLS || !push(a,b,c)) {finish(false,false,"scan memory safety limit"); break;}
 					nextVolume.add(a,b,c);
+					parent(a,b,c,d.getOpposite().ordinal());
 				}
 			}
 			// Only previously sensitive blocks need atmosphere-loss effects; no full volume sweep.

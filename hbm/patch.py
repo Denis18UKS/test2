@@ -42,3 +42,5 @@ print("Source patches applied; game tests still required.")
 
 import runpy
 runpy.run_path(str(pathlib.Path(__file__).with_name('sectional.py')),run_name='__main__')
+
+runpy.run_path(str(pathlib.Path(__file__).with_name("inspection")/"integrate.py"),run_name="__main__")
