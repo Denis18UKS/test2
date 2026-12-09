@@ -7,7 +7,7 @@ final class SectionFrontier {
     private int head,tail;
     private long size;
     static long pack(int x,int y,int z){return ((long)x&0x3ffffffL)<<34 | ((long)z&0x3ffffffL)<<8 | (y&255);}
-    static int x(long p){return (int)(p>>34);}
+    static int x(long p){return ((int)(p>>>34)<<6)>>6;}
     static int z(long p){return (int)(p<<30>>38);}
     static int y(long p){return (int)p&255;}
     boolean isEmpty(){return size==0;}

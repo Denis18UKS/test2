@@ -32,7 +32,7 @@
 		return markers;
 	}
 	public String getLeakDiagnosticStatus(){
-		return disposed?"Клапан отключён":isCalculating()?"Расчёт: "+examined+" блоков":ready?"Герметично: "+volume.size()+" блоков":diagnosticStatus;
+		return disposed?"Клапан отключён":isCalculating()?"Расчёт: "+examined+" блоков":ready?"Герметично: "+volume.longSize()+" блоков":diagnosticStatus;
 	}
 	private void parent(int x,int y,int z,int dir){
 		if(parents!=null)for(int i=0;i<3;i++)if((dir&(1<<i))!=0)parents[i].add(x,y,z);
@@ -95,7 +95,7 @@
 	public AtmosphereBlob(IAtmosphereProvider handler) { this.handler=handler; }
 
 	public boolean isCalculating() { return dirty || executing; }
-	boolean canReuseRoom(){return dirty&&!disposed&&!runDepress;}
+	boolean canReuseRoom(){return (dirty||executing)&&!disposed&&!runDepress;}
 	public boolean isReady() { return ready; }
 	private boolean loaded(World w,int x,int z) {
 		return !(w instanceof WorldServer) || ((WorldServer)w).getChunkProvider().chunkExists(x>>4,z>>4);

@@ -11,6 +11,11 @@ public final class SectionFrontierTest {
         q.push(30000000,255,-30000000);
         long p=q.pop();
         if(SectionFrontier.x(p)!=30000000||SectionFrontier.z(p)!=-30000000||SectionFrontier.y(p)!=255)throw new AssertionError();
-        System.out.println("SectionFrontier tests passed (1,100,000 absolute positions)");
+        for(int i=0;i<20000;i++){
+            q.push(i-10000,i&255,-i);
+            long v=q.pop();
+            if(SectionFrontier.x(v)!=i-10000||SectionFrontier.z(v)!=-i||SectionFrontier.y(v)!=(i&255))throw new AssertionError("interleaved "+i);
+        }
+        System.out.println("SectionFrontier tests passed (1,100,000 absolute positions and interleaving)");
     }
 }
