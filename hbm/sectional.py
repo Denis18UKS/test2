@@ -47,7 +47,10 @@ s=replace(s,"private final int MAX_BLOB_RADIUS = 256;",'''private final int MAX_
 			blob.scheduled=false;
 			if(blob.canReuseRoom() && blob.unlimitedRoom()) {
 				HashMap<IAtmosphereProvider,AtmosphereBlob> map=worldBlobs.get(world.provider.dimensionId);
-				if(map!=null)for(AtmosphereBlob other:map.values())if(blob.reuseRoom(other))break;
+				if(map!=null){
+					for(AtmosphereBlob other:map.values())if(blob.reuseRoom(other))break;
+					if(blob.canReuseRoom())for(AtmosphereBlob other:map.values())if(blob.joinRunning(other))break;
+				}
 			}
 			if(blob.step(deadline,256))queueBlob(blob);
 		}

@@ -24,14 +24,16 @@
 	private String diagnosticStatus="Нет результата";
 	public boolean isDisposed(){return disposed;}
 	public void setLeakDiagnostics(boolean enabled){
-		if(enabled){if(diagnosticUsers++==0&&!ready&&!isCalculating())request();else if(diagnosticUsers==1&&isCalculating()&&parents==null)request();}
+		if(enabled){if(diagnosticUsers++==0&&!ready&&!isCalculating())request();else if(diagnosticUsers==1&&leader==null&&isCalculating()&&parents==null)request();}
 		else diagnosticUsers=Math.max(0,diagnosticUsers-1);
 	}
 	public com.hbm.inspection.LeakMarker[] getLeakMarkers(){
+		if(leader!=null)return leader.getLeakMarkers();
 		if(!ready && markers.length==0){ThreeInts p=unknownBoundary!=null?unknownBoundary:traceEnd!=null?traceEnd:getRootPosition();return new com.hbm.inspection.LeakMarker[]{new com.hbm.inspection.LeakMarker(p.x,p.y,p.z,1,0)};}
 		return markers;
 	}
 	public String getLeakDiagnosticStatus(){
+		if(leader!=null)return leader.getLeakDiagnosticStatus()+" (общий расчёт)";
 		return disposed?"Клапан отключён":isCalculating()?"Расчёт: "+examined+" блоков":ready?"Герметично: "+volume.longSize()+" блоков":diagnosticStatus;
 	}
 	private void parent(int x,int y,int z,int dir){
@@ -94,8 +96,43 @@
 
 	public AtmosphereBlob(IAtmosphereProvider handler) { this.handler=handler; }
 
-	public boolean isCalculating() { return dirty || executing; }
+	public boolean isCalculating() { return dirty || executing || (leader!=null && leader.isCalculating()); }
 	boolean canReuseRoom(){return (dirty||executing)&&!disposed&&!runDepress;}
+	private AtmosphereBlob leader;
+	private final java.util.HashSet<AtmosphereBlob> followers=new java.util.HashSet<>();
+	boolean joinRunning(AtmosphereBlob other){
+		if(other==this||!unlimitedRoom()||!other.unlimitedRoom()||other.disposed||other.dirty||!other.executing||other.leader!=null||other.nextVolume==null)return false;
+		if(leader!=null||runDepress||!canReuseRoom())return false;
+		ThreeInts root=getRootPosition();
+		if(!other.nextVolume.contains(root.x,root.y,root.z))return false;
+		// The leader has already proved a path to this outlet. Discard only duplicate work.
+		leader=other;other.followers.add(this);
+		dirty=false;executing=false;queue=null;nextVolume=null;nextObserved=null;nextSensitive=null;nextPlants=null;parents=null;roofCache.clear();
+		return true;
+	}
+	private void detachFollowers(){
+		if(followers.isEmpty())return;
+		for(AtmosphereBlob f:new java.util.ArrayList<AtmosphereBlob>(followers)){
+			f.leader=null;f.request();
+		}
+		followers.clear();
+	}
+	private void detachLeader(){
+		if(leader!=null){leader.followers.remove(this);leader=null;}
+	}
+	private void completeFollowers(boolean sealed){
+		for(AtmosphereBlob f:new java.util.ArrayList<AtmosphereBlob>(followers)){
+			f.leader=null;
+			if(sealed && f.reuseRoom(this))continue;
+			// A proven connected outlet shares the same leak/unknown outcome.
+			f.observed=observed;f.observedOpen=observedOpen;f.escapeProof=escapeProof;
+			f.ready=false;f.confirmedLeak=confirmedLeak;f.dirty=false;f.executing=false;
+			f.markers=markers;f.diagnosticStatus=diagnosticStatus;f.examined=examined;
+			f.handler.onBlobCreated(f);
+		}
+		followers.clear();
+	}
+
 	public boolean isReady() { return ready; }
 	private boolean loaded(World w,int x,int z) {
 		return !(w instanceof WorldServer) || ((WorldServer)w).getChunkProvider().chunkExists(x>>4,z>>4);
@@ -105,6 +142,7 @@
 	}
 	private void request() {
 		if(disposed) return;
+		detachLeader();detachFollowers();
 		dirty=true; ready=false;confirmedLeak=false;
 		markers=new com.hbm.inspection.LeakMarker[0];
 		ChunkAtmosphereManager.proxy.queueBlob(this);
@@ -144,6 +182,7 @@
 		if(observed.touchesChunk(cx,cz) || escapeProof.touchesChunk(cx,cz) || (nextObserved!=null && nextObserved.touchesChunk(cx,cz))) request();
 	}
 	public void dispose() {
+		detachLeader();detachFollowers();
 		disposed=true; ready=false; dirty=false; executing=false;
 		queue=null; nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;
 		effects.clear();roofCache.clear();escapeProof=new SectionMask(); parents=null;traceEnd=null;markers=new com.hbm.inspection.LeakMarker[0];
@@ -160,6 +199,7 @@
 	public int getBlobSize() { return ready ? volume.size() : 0; }
 	public void removeBlock(ThreeInts pos) { invalidateAt(pos,false,ForgeDirection.UP); }
 	public void clearBlob() {
+		detachLeader();detachFollowers();
 		ready=false; dirty=false; executing=false;
 		if(!sensitive.isEmpty()) effects.add(sensitive.iterator());
 		sensitive=new HashSet<>(); plants=new LinkedHashMap<>();
@@ -198,16 +238,17 @@
 	}
 	/** Reuse published section masks, never an unfinished or leaking search. */
 	boolean reuseRoom(AtmosphereBlob other) {
-		if(other==this||!unlimitedRoom()||!other.unlimitedRoom()||!other.ready)return false;
+		if(other==this||!unlimitedRoom()||!other.unlimitedRoom()||!other.ready||disposed)return false;
 		ThreeInts root=getRootPosition();
 		if(!other.contains(root))return false;
+		detachLeader();
 		volume=other.volume;observed=other.observed;observedOpen=other.observedOpen;
 		sensitive=new HashSet<>(other.sensitive);plants=new LinkedHashMap<>(other.plants);
 		ready=true;confirmedLeak=false;dirty=false;executing=false;queue=null;
 		nextVolume=null;nextObserved=null;nextSensitive=null;nextPlants=null;parents=null;traceEnd=null;
 		escapeProof=new SectionMask();roofCache.clear();
 		markers=new com.hbm.inspection.LeakMarker[0];diagnosticStatus="Герметично (общий кеш)";
-		handler.onBlobCreated(this);return true;
+		handler.onBlobCreated(this);completeFollowers(true);return true;
 	}
 	private void begin() {
 		dirty=false; executing=true; scanRoot=getRootPosition();
@@ -241,6 +282,7 @@
 		else if(realLeak && runDepress && leakPos!=null) decompress(leakPos,depressDir);
 		else if(!realLeak) MainRegistry.logger.warn("Atmosphere at "+getRootPosition()+": "+reason);
 		runDepress=false; leakPos=null;
+		completeFollowers(sealed);
 	}
 	private boolean isSensitive(Block b) {
 		return b instanceof IGrowable || b instanceof net.minecraftforge.common.IPlantable
@@ -259,7 +301,7 @@
 	}
 	/** Bounded breadth-first traversal. No asynchronous World access. */
 	boolean step(long deadline,int limit) {
-		if(disposed) return false;
+		if(disposed||leader!=null) return false;
 		try {
 			if(dirty) begin();
 			World w=handler.getWorld();
@@ -299,6 +341,7 @@
 		} catch(Exception e) {
 			ready=false; dirty=false; executing=false; queue=null;
 			nextVolume=null; nextObserved=null; nextSensitive=null; nextPlants=null;parents=null;traceEnd=null;markers=new com.hbm.inspection.LeakMarker[0];diagnosticStatus="Ошибка расчёта";
+			detachFollowers();
 			MainRegistry.logger.warn("Section atmosphere scan failed at "+getRootPosition(),e);
 		}
 		return !disposed && (isCalculating() || !effects.isEmpty());
