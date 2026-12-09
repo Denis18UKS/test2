@@ -20,7 +20,7 @@
 	private String diagnosticStatus="Нет результата";
 	public boolean isDisposed(){return disposed;}
 	public void setLeakDiagnostics(boolean enabled){
-		if(enabled){if(diagnosticUsers++==0&&!ready)request();}
+		if(enabled){if(diagnosticUsers++==0&&!ready&&markers.length==0)request();}
 		else diagnosticUsers=Math.max(0,diagnosticUsers-1);
 	}
 	public com.hbm.inspection.LeakMarker[] getLeakMarkers(){return markers;}
@@ -36,13 +36,13 @@
 	private void captureDiagnostic(boolean sealed,boolean realLeak,String reason){
 		markers=new com.hbm.inspection.LeakMarker[0];
 		diagnosticStatus=sealed?"Герметично":realLeak?"Негерметично: вероятные отверстия":("Проверка не завершена: "+reason);
-		if(sealed||diagnosticUsers==0)return;
+		if(sealed)return;
 		if(realLeak&&runDepress&&leakPos!=null){
 			markers=new com.hbm.inspection.LeakMarker[]{new com.hbm.inspection.LeakMarker(leakPos.x,leakPos.y,leakPos.z,depressDir.ordinal(),2)};
 			diagnosticStatus="Утечка после изменения стены";
 			return;
 		}
-		if(parents==null||traceEnd==null)return;
+		if(diagnosticUsers==0||parents==null||traceEnd==null)return;
 		// Backtrack a bounded portion of the already computed path, without new world reads.
 		// Narrow cross sections are candidates, not proven unique holes.
 		int x=traceEnd.x,y=traceEnd.y,z=traceEnd.z;

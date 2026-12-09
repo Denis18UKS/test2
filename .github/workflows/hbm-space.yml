@@ -46,7 +46,11 @@ jobs:
           assert len(candidates)==1,candidates
           shutil.copyfile(candidates[0],"out/HBM-NTM-Space-Optimized.jar")
           PY
-          (cd upstream && git diff --check && git add -A && git -c user.name=HBM-CI -c user.email=ci@example.invalid commit -m 'Apply candidate patches' && git archive --format=zip HEAD) > out/HBM-Optimized-Source.zip
+          git -C upstream -c core.whitespace=cr-at-eol diff --check
+          git -C upstream add -A
+          git -C upstream -c core.whitespace=cr-at-eol diff --cached --check
+          git -C upstream -c user.name=HBM-CI -c user.email=ci@example.invalid commit -m 'Apply candidate patches'
+          git -C upstream archive --format=zip --output="$PWD/out/HBM-Optimized-Source.zip" HEAD
           cp PROJECT_STATE.txt CHANGELOG.txt out/
           (cd out && sha256sum * > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4

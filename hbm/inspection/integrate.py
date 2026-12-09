@@ -5,9 +5,12 @@ root=Path(sys.argv[1])/"src/main/java/com/hbm"
 here=Path(__file__).parent
 def change(path,old,new):
     p=root/path
-    s=p.read_text(encoding="utf-8")
+    s=p.read_bytes().decode("utf-8")
+    if "\r\n" in s:
+        old=old.replace("\n","\r\n")
+        new=new.replace("\n","\r\n")
     if s.count(old)!=1: raise RuntimeError("Inspection patch context: "+path+" "+old)
-    p.write_text(s.replace(old,new,1),encoding="utf-8")
+    p.write_bytes(s.replace(old,new,1).encode("utf-8"))
 out=root/"inspection"
 out.mkdir(exist_ok=True)
 for p in here.glob("*.java"): (out/p.name).write_text(p.read_text(encoding="utf-8"),encoding="utf-8")
