@@ -39,3 +39,6 @@ s=replace(s,"isPositionAllowed(handler.getWorld(), searchNextPosition)","isPosit
 s=replace(s,"searchNextPosition.getDistanceSquared(this.getRootPosition()) <= maxSize * maxSize","searchNextPosition.getDistanceSquared(rootPosition) <= maxSizeSquared")
 p.write_text(s,encoding="utf-8")
 print("Source patches applied; game tests still required.")
+
+import runpy
+runpy.run_path(str(pathlib.Path(__file__).with_name('sectional.py')),run_name='__main__')

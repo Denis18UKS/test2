@@ -30,6 +30,9 @@ jobs:
       - name: Patch and build
         run: |
           python3 hbm/patch.py upstream
+          mkdir -p /tmp/hbm-mask-test
+          javac -d /tmp/hbm-mask-test hbm/SectionMask.java hbm/SectionMaskTest.java
+          java -cp /tmp/hbm-mask-test com.hbm.handler.atmosphere.SectionMaskTest
           cd upstream
           chmod +x gradlew
           ./gradlew build --no-daemon
