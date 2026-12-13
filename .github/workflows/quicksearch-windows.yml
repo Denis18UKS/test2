@@ -1,0 +1,39 @@
+name: QuickSearch Windows EXE
+on:
+  push:
+    branches:
+      - build/windows-search-20261213
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Validate source
+        run: python -m py_compile quicksearch/app.py
+      - name: Install packager
+        run: python -m pip install pyinstaller==6.12.0
+      - name: Package portable EXE
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name QuickSearch quicksearch/app.py
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$PWD/dist/QuickSearch.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "QuickSearch self-test failed: $($p.ExitCode)" }
+          Get-FileHash dist/QuickSearch.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickSearch-Windows-x64
+          path: dist/QuickSearch.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickSearch-source
+          path: quicksearch/app.py
